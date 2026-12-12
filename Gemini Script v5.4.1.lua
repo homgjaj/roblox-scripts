@@ -1,9 +1,8 @@
 --[[
-    Cuk-Binzz FPS Hub V5.2 | CYBER HACKER + PRO GAMER VIP (Bản Hoàn Thiện Tối Ưu Mobile + PC)
-    - Tách biệt dữ liệu & nhịp chạy giữa RenderStepped (Frame/Camera/UI/ESP) và Heartbeat (Physics/Character/Movement)
-    - Dọn sạch 100% kết nối, Highlight, ESP, Instance tạm, Hook metamethod và trạng thái vật lý khi Unload hoặc đổi nhân vật
-    - FixLag thông minh: bảo toàn va chạm/cấu trúc map, chặn chồng lặp vòng lặp & GC, khôi phục chính xác trạng thái gốc
-    - Giao diện Cyber Hacker + Pro Gamer VIP sắc nét, bảng màu có kiểm soát, dễ chạm trên Mobile & thao tác mượt trên PC
+    Cuk-Binzz FPS Hub V5.2 | CYBER HACKER + PRO GAMER VIP (Bản Hoàn Thiện Đã Fix Lỗi Khởi Tạo & Menu)
+    - Khắc phục lỗi mất menu / dừng sớm khi mouse chưa sẵn sàng hoặc gọi từ loadstring
+    - Tách biệt snapshot RenderStepped & Heartbeat, bảo toàn va chạm map khi FixLag
+    - Dọn sạch 100% kết nối, Highlight, ESP, Instance tạm, Hook và trạng thái vật lý khi Unload
 ]]
 
 local genv = (type(getgenv) == "function" and getgenv()) or _G
@@ -55,6 +54,16 @@ end
 
 local lp = Players.LocalPlayer
 if not lp then
+    local okWait = pcall(function()
+        if not Players.LocalPlayer then
+            Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+        end
+    end)
+    if okWait then
+        lp = Players.LocalPlayer
+    end
+end
+if not lp then
     return
 end
 
@@ -75,9 +84,20 @@ Pcall(function()
 end)
 
 local Camera = nil
-local mouse = Pcall(function()
-    return lp:GetMouse()
-end)
+local mouse = nil
+local function GetMouseObj()
+    if IsValidInst(mouse) then
+        return mouse
+    end
+    local m = Pcall(function()
+        return lp:GetMouse()
+    end)
+    if IsValidInst(m) then
+        mouse = m
+    end
+    return mouse
+end
+GetMouseObj()
 
 local Alive = true
 local Conns = {}
@@ -568,7 +588,6 @@ local function IsTargetValidAlive(p)
     return true
 end
 
--- Tách riêng snapshot dữ liệu cho RenderStepped và Heartbeat để tránh trộn lẫn dữ liệu khung hình
 local function CreateStageSnapshot()
     return {
         stamp = -1,
@@ -906,7 +925,8 @@ local function InstallHooks()
 
         local prevIndex
         prevIndex = hookmetamethod(game, "__index", wrap(function(self, key)
-            if Alive and hooksOK and not checkcaller() and (S.Silent or S.KillFlyActive) and self == mouse then
+            local mObj = GetMouseObj()
+            if Alive and hooksOK and not checkcaller() and (S.Silent or S.KillFlyActive) and mObj and self == mObj then
                 local aimPos = silentCurrentPos or (silentTarget and silentTarget.pos)
                 if aimPos then
                     if key == "Hit" then
@@ -1075,13 +1095,24 @@ if syn and syn.protect_gui then
 end
 
 do
-    local ok = pcall(function()
-        Gui.Parent = (Has(gethui) and gethui()) or CoreGui
-    end)
-    if not ok or not Gui.Parent then
-        Pcall(function()
-            Gui.Parent = lp:WaitForChild("PlayerGui")
+    local mounted = false
+    if isTouchDevice then
+        local pg = Pcall(function()
+            return lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
         end)
+        if pg and pcall(function() Gui.Parent = pg end) and Gui.Parent then
+            mounted = true
+        end
+    end
+    if not mounted then
+        local ok = pcall(function()
+            Gui.Parent = (Has(gethui) and gethui()) or CoreGui
+        end)
+        if not ok or not Gui.Parent then
+            Pcall(function()
+                Gui.Parent = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
+            end)
+        end
     end
 end
 
@@ -1874,7 +1905,6 @@ local function ApplyFullbright(on)
     end
 end
 
--- Giảm lag tối ưu: bảo toàn va chạm/cấu trúc map và khôi phục đầy đủ trạng thái gốc
 local lagOrig = setmetatable({}, { __mode = "k" })
 local lagFx = {}
 local lagAtm = nil
@@ -1976,7 +2006,6 @@ local function LagApply(o)
                     o.RenderFidelity = Enum.RenderFidelity.Performance
                 end)
             end
-            -- Không bao giờ chạm vào CanCollide để bảo toàn cấu trúc map & vật cản va chạm
             if isDecor and not o.CanCollide then
                 o.CanTouch = false
                 o.CanQuery = false
@@ -2553,6 +2582,12 @@ local WinScale = New("UIScale", {}, Win)
 local function FitScale()
     local cam = GetCam()
     local vp = (IsValidInst(cam) and cam.ViewportSize) or Vector2.new(1280, 720)
+    if vp.X <= 4 or vp.Y <= 4 then
+        local g = Gui.AbsoluteSize
+        if g.X > 4 and g.Y > 4 then
+            vp = g
+        end
+    end
     local minScale = isTouchDevice and 0.48 or 0.52
     WinScale.Scale = Clamp(math.min(vp.Y / 368, vp.X / 532, 1), minScale, 1)
 end
@@ -3366,11 +3401,12 @@ AddButton(tMov, "Dịch chuyển tới kẻ địch gần nhất", function()
 end, Color3.fromRGB(78, 42, 148))
 
 AddButton(tMov, "Dịch chuyển tới vị trí con trỏ", function()
-    if not IsValidInst(hrp) or not mouse then
+    local mObj = GetMouseObj()
+    if not IsValidInst(hrp) or not mObj then
         return
     end
     Pcall(function()
-        hrp.CFrame = CFrame.new(mouse.Hit.Position + Vector3.new(0, 4, 0))
+        hrp.CFrame = CFrame.new(mObj.Hit.Position + Vector3.new(0, 4, 0))
     end)
 end, Color3.fromRGB(56, 44, 118))
 
@@ -3610,7 +3646,6 @@ local cyberPhase = 0
 local killFlyLastShot = 0
 local teleKillLastAttack = 0
 
--- Bảng màu Cyber Hacker có kiểm soát (xanh cyan -> ngọc lục bảo -> tím neon)
 local CYBER_PALETTE = {
     Theme.Accent,
     Color3.fromRGB(0, 242, 198),
